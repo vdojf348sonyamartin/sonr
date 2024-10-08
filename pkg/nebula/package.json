@@ -1,5 +1,5 @@
 {
-  "name": "nebula",
+  "name": "@onsonr/nebula",
   "version": "0.0.2",
   "scripts": {
     "fetch:deps": "bun run .deps.mjs",
