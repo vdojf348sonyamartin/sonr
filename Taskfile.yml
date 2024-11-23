@@ -1,86 +1,86 @@
 version: "3"
 vars:
   ROOT_DIR:
-    sh: pwd
+    sh: git rev-parse --show-toplevel
 
 tasks:
-  hway:assets:
+  clean:
     internal: true
     cmds:
-      - go run github.com/syumai/workers/cmd/workers-assets-gen -mode=go -o ./cmd/gateway/build
+      - rm -rf .task
+      - rm -rf pkg/design/node_modules
+      - rm -rf .out
 
-  hway:build:
-    dir: cmd/gateway
-    env:
-      GOOS: js
-      GOARCH: wasm
-    cmds:
-      - task: hway:assets
-      - go build -o build/app.wasm main.go
+  # ╭──────────────────────────────────────────────────╮
+  # │               Generate Commands                  │
+  # ╰──────────────────────────────────────────────────╯
 
-  hway:dev:
-    dir: cmd/gateway
+  gen:tailwind:
     cmds:
-      - task: nebula:build
-      - bunx wrangler dev
+      - cd ./pkg/webapp && bun run build
+      - cp ./pkg/webapp/components/styles/styles.css ./cmd/hway/styles.css
 
-  hway:deploy:
-    dir: cmd/gateway
+  gen:pkl:
+    sources:
+      - pkl/base.types/Ctx.pkl
+      - pkl/base.types/DWN.pkl
+      - pkl/base.types/ORM.pkl
     cmds:
-      - task: nebula:build
-      - bunx wrangler deploy
+      - for: sources
+        cmd: go run github.com/apple/pkl-go/cmd/pkl-gen-go {{ .ITEM }}
+      - task: clean
 
-  dwn:build:
-    env:
-      GOOS: js
-      GOARCH: wasm
+  gen:templ:
     cmds:
-      - go build -o build/app.wasm ./cmd/dwn/main.go
-
-  nebula:build:
-    dir: pkg/nebula
-    cmds:
-      - bun install
-      - bun run deps.mjs
-      - bunx tailwindcss -i ./global/styles/globals.css -o ./assets/css/styles.css
       - templ generate
 
-  # ╭───────────────────────────────────────────────────────────╮
-  # │                  Registration Components                  │
-  # ╰───────────────────────────────────────────────────────────╯
-
-  buf:push:
+  # ╭──────────────────────────────────────────────────╮
+  # │                  Build Commands                  │
+  # ╰──────────────────────────────────────────────────╯
+  build:motr:
+    env:
+      GOOS: js
+      GOARCH: wasm
     cmds:
-      - task: buf:push:sonr
-      - task: buf:push:thirdparty
+      - go build -o build/app.wasm ./cmd/motr/main.go
 
-  buf:deps:
+  build:hway:
     cmds:
-      - task: buf:deps:sonr
-      - task: buf:deps:thirdparty
+      - task: gen:tailwind
+      - task: gen:templ
+      - go build -o build/hway ./cmd/hway/main.go
 
-  buf:deps:sonr:
-    internal: true
+  # ╭──────────────────────────────────────────────────╮
+  # │                  Serve Commands                  │
+  # ╰──────────────────────────────────────────────────╯
+
+  serve:hway:
+    cmds:
+      - task: build:hway
+      - ./build/hway
+
+  # ╭──────────────────────────────────────────────────╮
+  # │                  Deploy Commands                 │
+  # ╰──────────────────────────────────────────────────╯
+  deploy:buf:
     dir: proto
     cmds:
-      - buf dep update
+      - bunx buf dep update
+      - bunx buf build
+      - bunx buf push
 
-  buf:deps:thirdparty:
-    internal: true
-    dir: third_party/proto
+  deploy:hway:
+    dir: cmd/hway
     cmds:
-      - buf dep update
+      - task: gen:design
+      - bunx wrangler deploy
 
-  buf:push:sonr:
-    internal: true
-    dir: proto
+  deploy:pkl:
     cmds:
-      - buf build
-      - buf push
-
-  buf:push:thirdparty:
-    internal: true
-    dir: third_party/proto
-    cmds:
-      - buf build
-      - buf push
+      - bunx pkl project package pkl/*/
+      - |
+        for dir in .out/*/; do
+          folder=$(basename "$dir")
+          rclone copy "$dir" "r2:pkljar/$folder"
+        done
+      - task: clean
